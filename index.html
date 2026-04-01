@@ -75,6 +75,11 @@
             // Estados da aba de cadastro de despesas fixas
             const [fixoItem, setFixoItem] = useState('');
             const [fixoValor, setFixoValor] = useState('');
+            
+            // Estados de filtro para o Histórico
+            const [buscaTermo, setBuscaTermo] = useState('');
+            const [filtroMesLista, setFiltroMesLista] = useState('');
+            const [filtroMesRelatorio, setFiltroMesRelatorio] = useState('');
 
             // Efeito para alternar a classe 'dark' diretamente no HTML
             useEffect(() => {
@@ -139,11 +144,14 @@
                 
                 setStatus({ msg: 'Salvando no banco...', erro: false });
                 try {
+                    // Trata o valor para garantir que não dê erro com vírgulas e garante que o item seja texto
+                    const valorTratado = typeof valor === 'string' ? parseFloat(valor.replace(',', '.')) : parseFloat(valor);
+
                     const { data, error } = await supabaseClient
                         .from('gastos')
                         .insert([{ 
-                            item: item.trim(), 
-                            valor: parseFloat(valor), 
+                            item: String(item).trim(), 
+                            valor: valorTratado, 
                             pagopor: pagopor,
                             mes: mesRef
                         }])
@@ -162,7 +170,14 @@
                     setStatus({ msg: '✅ Gasto registrado!', erro: false });
                     setTimeout(() => setStatus({ msg: 'Conectado ao Supabase', erro: false }), 2000);
                 } catch (err) {
-                    alert('ERRO AO SALVAR:\n' + err.message);
+                    console.error("Erro detalhado ao salvar:", err);
+                    let msgErro = err.message;
+                    if (msgErro.includes("mes")) {
+                        msgErro = "A coluna 'mes' não existe na tabela 'gastos' no seu Supabase. Você precisa criá-la.";
+                    } else if (msgErro.includes("row-level security")) {
+                        msgErro = "O Supabase está bloqueando o salvamento (RLS ativado). Desative o RLS ou crie uma política (Policy) de INSERT.";
+                    }
+                    alert('ERRO AO SALVAR:\n' + msgErro);
                     setStatus({ msg: 'Erro ao salvar', erro: true });
                 }
             };
@@ -174,11 +189,13 @@
                 
                 setStatus({ msg: 'Salvando despesa fixa...', erro: false });
                 try {
+                    const valorTratado = typeof fixoValor === 'string' ? parseFloat(fixoValor.replace(',', '.')) : parseFloat(fixoValor);
+
                     const { data, error } = await supabaseClient
                         .from('gastos_fixos')
                         .insert([{ 
-                            item: fixoItem.trim(), 
-                            valor: parseFloat(fixoValor), 
+                            item: String(fixoItem).trim(), 
+                            valor: valorTratado, 
                             pagopor: '-'
                         }])
                         .select();
@@ -197,13 +214,15 @@
                     setStatus({ msg: '✅ Despesa fixa cadastrada!', erro: false });
                     setTimeout(() => setStatus({ msg: 'Conectado ao Supabase', erro: false }), 2000);
                 } catch (err) {
-                    alert('ERRO AO SALVAR FIXA:\n' + err.message);
+                    console.error("Erro detalhado:", err);
+                    alert('ERRO AO SALVAR FIXA:\n' + err.message + '\n\nVerifique se a tabela gastos_fixos existe no Supabase e se o RLS está desativado.');
                     setStatus({ msg: 'Erro ao salvar', erro: true });
                 }
             };
 
             // Deletar Gasto
             const handleDeletar = async (id) => {
+                if (!window.confirm("Deseja mesmo excluir este lançamento? Esta ação não pode ser desfeita.")) return;
                 try {
                     const { error } = await supabaseClient.from('gastos').delete().eq('id', id);
                     if (error) throw error;
@@ -229,6 +248,9 @@
             const totalJ = gastos.filter(g => g.pagopor === 'Jonatha').reduce((acc, c) => acc + Number(c.valor), 0);
             const totalD = gastos.filter(g => g.pagopor === 'Duda').reduce((acc, c) => acc + Number(c.valor), 0);
             const saldo = (totalJ - totalD) / 2;
+            const totalGeral = totalJ + totalD;
+            const pctJ = totalGeral > 0 ? (totalJ / totalGeral) * 100 : 0;
+            const pctD = totalGeral > 0 ? (totalD / totalGeral) * 100 : 0;
 
             // Função para formatar o mês (Ex: "2026-04" vira "Abr/2026")
             const formatarMes = (anoMes) => {
@@ -238,6 +260,22 @@
                 const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
                 return `${meses[parseInt(partes[1], 10) - 1]}/${partes[0]}`;
             };
+
+            // Lógica de filtro para a aba Histórico
+            const mesesDisponiveis = [...new Set(gastos.map(g => g.mes).filter(Boolean))].sort().reverse();
+            const gastosFiltrados = gastos.filter(g => {
+                const matchMes = filtroMesLista === '' || g.mes === filtroMesLista;
+                const matchBusca = buscaTermo === '' || g.item.toLowerCase().includes(buscaTermo.toLowerCase());
+                return matchMes && matchBusca;
+            });
+
+            // Lógica para a aba Relatório
+            const gastosRelatorio = gastos.filter(g => filtroMesRelatorio === '' || g.mes === filtroMesRelatorio);
+            const totalJRel = gastosRelatorio.filter(g => g.pagopor === 'Jonatha').reduce((acc, c) => acc + Number(c.valor), 0);
+            const totalDRel = gastosRelatorio.filter(g => g.pagopor === 'Duda').reduce((acc, c) => acc + Number(c.valor), 0);
+            const totalGeralRel = totalJRel + totalDRel;
+            const pctJRel = totalGeralRel > 0 ? (totalJRel / totalGeralRel) * 100 : 0;
+            const pctDRel = totalGeralRel > 0 ? (totalDRel / totalGeralRel) * 100 : 0;
 
             return (
                 <div className="max-w-md mx-auto p-4 min-h-screen pb-12">
@@ -278,6 +316,12 @@
                             className={`flex-1 py-3.5 text-[10px] font-black rounded-xl transition-all duration-300 ${aba === 'lista' ? 'bg-slate-900 text-white dark:bg-emerald-500 shadow-md scale-[1.02]' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'}`}
                         >
                             HISTÓRICO
+                        </button>
+                        <button 
+                            onClick={() => setAba('relatorio')}
+                            className={`flex-1 py-3.5 text-[10px] font-black rounded-xl transition-all duration-300 ${aba === 'relatorio' ? 'bg-slate-900 text-white dark:bg-emerald-500 shadow-md scale-[1.02]' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'}`}
+                        >
+                            RELATÓRIO
                         </button>
                     </div>
 
@@ -489,23 +533,48 @@
                     )}
 
                     {aba === 'lista' && (
-                        <div className="space-y-3 animate-in fade-in duration-500">
-                            {gastos.length === 0 ? (
-                                <div className="py-16 text-center opacity-40 dark:opacity-30 flex flex-col items-center justify-center gap-3">
-                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" className="text-slate-500">
-                                        <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
-                                    </svg>
-                                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-900 dark:text-white">Nada registrado ainda</p>
-                                </div>
-                            ) : (
-                                gastos.map(g => (
+                        <div className="space-y-4 animate-in fade-in duration-500">
+                            {/* Controles de Filtro e Busca */}
+                            <div className="flex gap-2 mb-4">
+                                <input 
+                                    type="text" 
+                                    placeholder="Buscar despesa..." 
+                                    className="flex-1 p-3 bg-white/60 dark:bg-slate-900/50 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500/50 font-bold text-xs text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-sm"
+                                    value={buscaTermo}
+                                    onChange={(e) => setBuscaTermo(e.target.value)}
+                                />
+                                <select 
+                                    className="p-3 bg-white/60 dark:bg-slate-900/50 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500/50 font-bold text-xs text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-sm cursor-pointer"
+                                    value={filtroMesLista}
+                                    onChange={(e) => setFiltroMesLista(e.target.value)}
+                                >
+                                    <option value="">Todos os Meses</option>
+                                    {mesesDisponiveis.map(m => (
+                                        <option key={m} value={m}>{formatarMes(m)}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="space-y-3">
+                                {gastosFiltrados.length === 0 ? (
+                                    <div className="py-16 text-center opacity-40 dark:opacity-30 flex flex-col items-center justify-center gap-3">
+                                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" className="text-slate-500">
+                                            <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
+                                        </svg>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-900 dark:text-white">Nenhum lançamento encontrado</p>
+                                    </div>
+                                ) : (
+                                    gastosFiltrados.map(g => (
                                     <div key={g.id} className="glass p-5 rounded-3xl flex justify-between items-center group border border-transparent hover:border-slate-300 dark:hover:border-white/10 transition-all">
                                         <div className="flex items-center gap-4">
                                             <div className={`w-1 h-8 rounded-full ${g.pagopor === 'Jonatha' ? 'bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)]' : 'bg-pink-500 shadow-[0_0_10px_rgba(244,114,182,0.3)]'}`}></div>
                                             <div>
                                                 <p className="font-bold text-sm text-slate-900 dark:text-slate-100 uppercase">{g.item}</p>
-                                                <p className="text-[9px] font-black text-slate-500 uppercase tracking-tighter">
-                                                    {g.pagopor} {g.mes ? `• Ref: ${formatarMes(g.mes)}` : `• ${new Date(g.created_at).toLocaleDateString('pt-BR')}`}
+                                                <p className="text-[9px] font-black text-slate-500 uppercase tracking-tighter mt-0.5">
+                                                    <span className={g.pagopor === 'Jonatha' ? 'text-blue-500' : 'text-pink-500'}>{g.pagopor}</span> 
+                                                    <span className="mx-1">•</span> 
+                                                    🗓️ <span className="text-slate-700 dark:text-slate-300">{new Date(g.created_at).toLocaleDateString('pt-BR')}</span>
+                                                    {g.mes && <span className="opacity-70 ml-1">(Ref: {formatarMes(g.mes)})</span>}
                                                 </p>
                                             </div>
                                         </div>
@@ -523,6 +592,77 @@
                                     </div>
                                 ))
                             )}
+                            </div>
+                        </div>
+                    )}
+
+                    {aba === 'relatorio' && (
+                        <div className="space-y-6 animate-in fade-in duration-500">
+                            {/* Filtro do Relatório */}
+                            <div className="flex gap-2">
+                                <select 
+                                    className="w-full p-4 bg-white/60 dark:bg-slate-900/50 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500/50 font-bold text-sm text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-sm cursor-pointer"
+                                    value={filtroMesRelatorio}
+                                    onChange={(e) => setFiltroMesRelatorio(e.target.value)}
+                                >
+                                    <option value="">Todos os Meses (Geral)</option>
+                                    {mesesDisponiveis.map(m => (
+                                        <option key={m} value={m}>{formatarMes(m)}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Gráfico Visual */}
+                            <div className="glass p-6 rounded-[2.5rem] space-y-4 relative overflow-hidden card-glow-blue dark:card-glow-pink">
+                                <h3 className="text-[11px] font-black text-slate-500 uppercase tracking-widest text-center mb-4">Proporção de Gastos</h3>
+                                
+                                <div className="flex justify-between items-end mb-2">
+                                    <div className="text-left">
+                                        <p className="text-[10px] font-black text-blue-500 uppercase mb-1">Jonatha</p>
+                                        <p className="text-2xl font-black text-slate-800 dark:text-white tracking-tighter">R$ {totalJRel.toFixed(2)}</p>
+                                    </div>
+                                    <div className="text-right">
+                                        <p className="text-[10px] font-black text-pink-500 uppercase mb-1">Duda</p>
+                                        <p className="text-2xl font-black text-slate-800 dark:text-white tracking-tighter">R$ {totalDRel.toFixed(2)}</p>
+                                    </div>
+                                </div>
+
+                                {/* Barra */}
+                                <div className="h-6 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden flex shadow-inner">
+                                    <div style={{ width: `${pctJRel}%` }} className="h-full bg-blue-500 transition-all duration-1000 flex items-center justify-start px-2">
+                                        {pctJRel > 10 && <span className="text-[9px] font-bold text-white">{pctJRel.toFixed(0)}%</span>}
+                                    </div>
+                                    <div style={{ width: `${pctDRel}%` }} className="h-full bg-pink-500 transition-all duration-1000 flex items-center justify-end px-2">
+                                        {pctDRel > 10 && <span className="text-[9px] font-bold text-white">{pctDRel.toFixed(0)}%</span>}
+                                    </div>
+                                </div>
+                                <p className="text-center text-[10px] font-bold text-slate-500 mt-2 uppercase">Total do Período: R$ {totalGeralRel.toFixed(2)}</p>
+                            </div>
+
+                            {/* Lista do Relatório */}
+                            <div className="space-y-3">
+                                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-2 mt-6">Detalhamento</h3>
+                                {gastosRelatorio.length === 0 ? (
+                                    <div className="py-8 text-center opacity-40 dark:opacity-30">
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-900 dark:text-white">Sem dados no período</p>
+                                    </div>
+                                ) : (
+                                    gastosRelatorio.map(g => (
+                                        <div key={g.id} className="glass p-4 rounded-3xl flex justify-between items-center group hover:-translate-y-1 transition-transform border border-transparent hover:border-slate-300 dark:hover:border-white/10">
+                                            <div className="flex items-center gap-3">
+                                                <div className={`w-1 h-8 rounded-full ${g.pagopor === 'Jonatha' ? 'bg-blue-500' : 'bg-pink-500'}`}></div>
+                                                <div>
+                                                    <p className="font-bold text-xs text-slate-900 dark:text-slate-100 uppercase">{g.item}</p>
+                                                    <p className="text-[9px] font-black text-slate-500 uppercase tracking-tighter mt-0.5">
+                                                        🗓️ <span className="text-slate-700 dark:text-slate-300">{new Date(g.created_at).toLocaleDateString('pt-BR')}</span>
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <p className="font-black text-slate-900 dark:text-white italic text-sm tracking-tighter">R$ {Number(g.valor).toFixed(2)}</p>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
                         </div>
                     )}
 
